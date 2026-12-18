@@ -1,0 +1,168 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TaoTriage — Bittensor subnet doctor & docs assistant</title>
+<style>
+:root{--bg:#0b0f14;--card:#131a22;--line:#243140;--txt:#e8eef4;--mut:#93a5b5;--acc:#ffb454;--good:#3fb97c;--warn:#e8b93e;--bad:#e05d5d}
+*{box-sizing:border-box}body{margin:0;font:15px/1.55 system-ui,sans-serif;background:var(--bg);color:var(--txt)}
+header{padding:28px 20px 8px;max-width:1080px;margin:auto}h1{margin:0;font-size:30px}h1 span{color:var(--acc)}
+.sub{color:var(--mut);max-width:760px}main{max-width:1080px;margin:auto;padding:16px 20px 48px;display:grid;gap:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}
+.row{display:flex;gap:10px;flex-wrap:wrap}input,select,textarea{flex:1;min-width:200px;background:#0d131a;color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:11px 13px;font-size:15px}
+button{background:var(--acc);color:#1a1206;border:0;border-radius:10px;padding:11px 18px;font-weight:700;cursor:pointer}
+.score{font-size:44px;font-weight:800}.grade{color:var(--mut);text-transform:uppercase;letter-spacing:.08em;font-size:12px}
+.finding{border-left:4px solid var(--mut);padding:8px 12px;margin:10px 0;background:#0d131a;border-radius:0 10px 10px 0}
+.finding.good{border-color:var(--good)}.finding.warn{border-color:var(--warn)}.finding.bad{border-color:var(--bad)}
+.finding b{display:block}.finding small{color:var(--mut)}.finding .act{color:var(--acc)}
+a{color:var(--acc)}table{width:100%;border-collapse:collapse}td,th{padding:7px 8px;border-bottom:1px solid var(--line);text-align:left}
+.chip{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:3px 10px;margin:2px;color:var(--mut);cursor:pointer;background:none;font-weight:400}
+.spark{vertical-align:middle}textarea{width:100%;min-height:70px;font:12px monospace}.mono{font:12px monospace;word-break:break-all;color:var(--mut)}footer{color:var(--mut);max-width:1080px;margin:auto;padding:0 20px 32px;font-size:13px}
+</style></head><body>
+<header><h1>Tao<span>Triage</span></h1>
+<p class="sub">The Bittensor subnet doctor. Paste a subnet, get a plain-language diagnosis with evidence and next actions — plus a docs-grounded assistant that cites its sources. Live data from the public metagraph.sh registry; no keys, no stake, read-only.</p></header>
+<main>
+<section class="card"><h2>1 · Diagnose a subnet</h2>
+<div class="row"><input id="q" placeholder="Search by netuid or name — e.g. 64, Apex, Targon" value="1">
+<button id="go">Diagnose</button></div>
+<div id="examples"></div><div id="result"><p class="sub">Loading live subnet registry…</p></div></section>
+
+
+<section class="card"><h2>2 · Diagnose a neuron by hotkey</h2>
+<p class="sub">Paste a hotkey, coldkey or UID. Live lookup reads the subnet metagraph from the public Taoswap API (no key, read-only); demo data and pasted JSON work fully offline.</p>
+<div class="row"><input id="nNetuid" placeholder="Netuid" value="64" style="flex:0 0 90px;min-width:90px">
+<input id="nQuery" placeholder="Hotkey / coldkey / UID — e.g. 3">
+<button id="nLive">Live lookup</button><button id="nDemo">Demo data</button></div>
+<details><summary class="sub">Offline: paste metagraph JSON instead</summary>
+<textarea id="nPaste" placeholder='{"neurons":[{"uid":3,"hotkey":"5...","type":"miner","incentive":0,"ip":null}]}'></textarea>
+<button id="nPasteBtn">Diagnose pasted JSON</button></details>
+<div id="nResult"><p class="sub">Try Demo data → UID 3 (incentive 0, no axon) or UID 1 (low-vtrust stale validator). Demo neurons are synthetic and labelled.</p></div></section>
+
+<section class="card"><h2>3 · Ask the docs assistant</h2>
+<div class="row"><input id="ask" placeholder="Why is my miner incentive 0? · What is vtrust? · Is SN64 healthy to integrate?">
+<button id="askBtn">Ask</button></div><div id="answer"></div></section>
+
+<section class="card"><h2>4 · Healthiest subnets right now</h2><div id="board">Loading…</div></section>
+</main>
+<footer>Built for the 2026 Bittensor Global Hackathon, Track 2 (Tools &amp; Infrastructure). Data: api.metagraph.sh (public, read-only). Diagnoses are heuristics with shown evidence — verify before staking. AI-assisted build, disclosed.</footer>
+<script type="module">
+import {subnetHealth,diagnoseSubnet,diagnoseNeuron,searchKnowledge,routeQuestion,lookupNeuron,analyzeTrend,healthTrend,recordSnapshot} from './src/core.mjs';
+import {DEMO_METAGRAPH,DEMO_CANDLES,DEMO_HEALTH_SNAPSHOTS,DEMO_SUBNETS} from './src/fixtures.mjs';
+import {KB} from './src/knowledge.mjs';
+const $=id=>document.getElementById(id);
+let subnets=[];
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function findings(list){return list.map(f=>`<div class="finding ${f.severity}"><b>${esc(f.title)}</b><small>Evidence: ${esc(f.evidence)}</small><div class="act">→ ${esc(f.action)}</div></div>`).join('')}
+function renderSubnet(s){
+  const h=subnetHealth(s);
+  $('result').innerHTML=`<div class="row" style="align-items:end"><div><div class="score">${h.score}</div><div class="grade">${h.grade}</div></div>
+  <div><h3 style="margin:4px 0">SN${s.netuid} · ${esc(s.name)}</h3><div class="sub">${esc(s.description||'No description in registry.')}</div>
+  <div class="sub">${h.evidence.map(esc).join(' · ')}</div>
+  <div>${s.docs_url?`<a href="${esc(s.docs_url)}" target="_blank" rel="noopener">Docs</a> · `:''}${s.source_repo?`<a href="${esc(s.source_repo)}" target="_blank" rel="noopener">Repo</a> · `:''}<a href="https://taostats.io/subnets/${s.netuid}" target="_blank" rel="noopener">Taostats</a></div></div></div>
+  ${findings(diagnoseSubnet(s))}<div id="trendBox"><p class="sub">Loading 30-day history trend…</p></div>`;
+  recordHealth(s,h); loadTrend(s.netuid);
+}
+function findSubnet(q){q=q.trim().toLowerCase();if(!q)return null;
+  return subnets.find(s=>String(s.netuid)===q)||subnets.find(s=>(s.name||'').toLowerCase()===q)||subnets.find(s=>(s.name||'').toLowerCase().includes(q));}
+let demoMode=false;
+async function load(){
+  const getSubnets=async url=>{const r=await fetch(url,{signal:AbortSignal.timeout(8000)});
+    if(!r.ok)throw new Error('HTTP '+r.status);const j=await r.json();
+    const list=(j.data?.subnets||j.data||[]).filter(s=>s.netuid>0);
+    if(!list.length)throw new Error('empty registry');return list;};
+  try{subnets=await getSubnets('https://api.metagraph.sh/api/v1/subnets');}
+  catch(e1){try{subnets=await getSubnets('/api/subnets');} // local-server proxy path
+  catch(e){demoMode=true;subnets=DEMO_SUBNETS;
+    $('q').value='999';
+    document.querySelector('header .sub').innerHTML+=' <b>Live registry unreachable from this browser — showing clearly-labelled synthetic demo subnets; neuron demo, paste mode and the docs assistant still work fully offline.</b>';}}
+  $('examples').innerHTML=(demoMode?subnets.map(s=>s.netuid):[1,4,64]).map(n=>{const s=subnets.find(x=>x.netuid===n);return s?`<button class="chip" data-n="${n}">SN${n} ${esc(s.name)}</button>`:''}).join('');
+  document.querySelectorAll('.chip').forEach(c=>c.onclick=()=>{$('q').value=c.dataset.n;renderSubnet(findSubnet(c.dataset.n))});
+  const s=findSubnet($('q').value); if(s)renderSubnet(s);
+  const top=[...subnets].map(s=>({s,h:subnetHealth(s)})).sort((a,b)=>b.h.score-a.h.score).slice(0,10);
+  $('board').innerHTML=(demoMode?'<p class="sub">Demo data (live registry unreachable).</p>':'')+'<table><tr><th>Subnet</th><th>Health</th><th>Grade</th><th>Participants</th><th>Docs</th></tr>'+
+    top.map(({s,h})=>`<tr><td>SN${s.netuid} ${esc(s.name)}</td><td><b>${h.score}</b></td><td>${h.grade}</td><td>${s.participant_count??'—'}</td><td>${s.docs_url?'yes':'no'}</td></tr>`).join('')+'</table>';
+}
+$('go').onclick=()=>{const s=findSubnet($('q').value);$('result').innerHTML=s?'':'<p>No subnet matched. Try a netuid.</p>';if(s)renderSubnet(s)};
+$('q').onkeydown=e=>{if(e.key==='Enter')$('go').click()};
+function ask(){
+  const q=$('ask').value;const route=routeQuestion(q);let html='';
+  if(route.netuid!=null){const s=findSubnet(String(route.netuid));
+    if(s){const h=subnetHealth(s);html+=`<p><b>SN${s.netuid} ${esc(s.name)}</b> — health ${h.score}/100 (${h.grade}).</p>`+findings(diagnoseSubnet(s));}}
+  if(route.intent==='diagnose-neuron')html+=findings(diagnoseNeuron({incentive:0},{}));
+  const hits=searchKnowledge(q,KB,3);
+  html+=hits.length?hits.map(d=>`<div class="finding good"><b>${esc(d.title)}</b>${esc(d.body)}<div><small>Source: <a href="${esc(d.source)}" target="_blank" rel="noopener">${esc(d.source)}</a></small></div></div>`).join('')
+    :'<p>No grounded answer in the knowledge base for that yet — try “incentive 0”, “vtrust”, “deregistration”, “tempo”, “coldkey”.</p>';
+  $('answer').innerHTML=html;
+}
+$('askBtn').onclick=ask;$('ask').onkeydown=e=>{if(e.key==='Enter')ask()};
+
+const sparkSvg=t=>t.sparkline?`<svg class="spark" width="160" height="40" viewBox="0 0 160 40"><polyline points="${t.sparkline}" fill="none" stroke="${t.direction==='declining'?'var(--bad)':'var(--good)'}" stroke-width="2"/></svg>`:'';
+function recordHealth(s,h){
+  try{const key='taotriage.snapshots.v1';
+    const all=JSON.parse(localStorage.getItem(key)||'[]');
+    const mine=all.filter(x=>x.netuid===s.netuid);
+    const next=recordSnapshot(mine,{netuid:s.netuid,t:Date.now(),score:h.score});
+    localStorage.setItem(key,JSON.stringify([...all.filter(x=>x.netuid!==s.netuid),...next].slice(-600)));
+  }catch(e){/* private mode: trend just stays session-only */}
+}
+function recordedTrend(netuid){
+  try{const all=JSON.parse(localStorage.getItem('taotriage.snapshots.v1')||'[]');
+    return healthTrend(all.filter(x=>x.netuid===netuid));}catch(e){return healthTrend([])}
+}
+async function loadTrend(netuid){
+  const box=$('trendBox'); if(!box)return;
+  const rec=recordedTrend(netuid);
+  let priceHtml='';
+  try{const r=await fetch(`https://api.taoswap.org/subnet-price-history/?netuid=${netuid}&resolution=D&limit=30`,{signal:AbortSignal.timeout(8000)});
+    const j=await r.json(); const t=analyzeTrend(j.results||[],{label:`SN${netuid} alpha price (TAO, 30d)`});
+    priceHtml=`<p>${sparkSvg(t)} ${esc(t.summary)}</p>`;
+  }catch(e1){try{const r=await fetch(`/api/trend?netuid=${netuid}&days=30`,{signal:AbortSignal.timeout(8000)});
+      if(!r.ok)throw new Error('HTTP '+r.status);const t=(await r.json()).trend;
+      priceHtml=`<p>${sparkSvg(t)} ${esc(t.summary)}</p>`;}
+    catch(e){const t=analyzeTrend(DEMO_CANDLES,{label:'alpha price (DEMO data — live history unreachable)'});
+      priceHtml=`<p>${sparkSvg(t)} ${esc(t.summary)}</p>`;}}
+  const recHtml=rec.count>=2
+    ? `<p>${sparkSvg(rec)} ${esc(rec.summary)} <small>(recorded on this device, ${rec.count} visits)</small></p>`
+    : `<p class="sub">Health-score trend builds as you revisit: ${rec.count} snapshot(s) recorded on this device so far. <button class="chip" id="demoTrend">Show demo health trend</button></p><div id="demoTrendBox"></div>`;
+  box.innerHTML=`<h3>History trend</h3>${priceHtml}${recHtml}`;
+  const b=$('demoTrend'); if(b)b.onclick=()=>{const t=healthTrend(DEMO_HEALTH_SNAPSHOTS);
+    $('demoTrendBox').innerHTML=`<p>${sparkSvg(t)} ${esc(t.summary)} <small>(synthetic demo snapshots)</small></p>`;};
+}
+function renderNeuron(r,sourceLabel,notice=''){
+  if(!r.found){$('nResult').innerHTML=(notice?`<p>${esc(notice)}</p>`:'')+`<p>${esc(r.summary)}</p>`+
+    (r.addressCheck&&!r.addressCheck.valid?`<p class="sub">Address check: ${esc(r.addressCheck.reason)}</p>`:'');return;}
+  const n=r.neuron,c=r.context;
+  $('nResult').innerHTML=(notice?`<p>${esc(notice)}</p>`:'')+`<p><b>${esc(r.summary)}</b></p>
+  <p class="mono">hotkey ${esc(n.hotkey||'—')}<br>coldkey ${esc(n.coldkey||'—')}</p>
+  <p class="sub">Source: ${esc(sourceLabel)} · ${c.totalNeurons} neurons (${c.minerCount} miners, ${c.validatorCount} validators)
+  ${c.rank?`· rank #${c.rank}/${c.peerCount} by ${c.metric}${c.tiedCount>1?` (tied with ${c.tiedCount-1} others)`:''}`:''}
+  ${c.stakePercentile!==null?`· stake percentile ${c.stakePercentile}`:''}
+  ${n.ip?`· axon ${esc(n.ip)}:${esc(n.port??'')}`:'· no axon IP published'}
+  ${r.ambiguous?`· ⚠ ${r.matchCount} matches, showing first`:''}</p>
+  ${findings(r.findings)}`;
+}
+async function neuronLive(){
+  const netuid=$('nNetuid').value.trim(),q=$('nQuery').value.trim()||'3';
+  $('nResult').innerHTML='<p class="sub">Fetching live metagraph…</p>';
+  try{const r=await fetch(`https://api.taoswap.org/metagraph/${encodeURIComponent(netuid)}/`,{signal:AbortSignal.timeout(10000)});
+    if(!r.ok)throw new Error('HTTP '+r.status);
+    renderNeuron(lookupNeuron(await r.json(),q),`api.taoswap.org metagraph SN${netuid} (live)`);
+  }catch(e1){try{const r=await fetch(`/api/neuron?netuid=${encodeURIComponent(netuid)}&q=${encodeURIComponent(q)}`,{signal:AbortSignal.timeout(10000)});
+      const j=await r.json(); if(!r.ok&&!j.found&&j.error)throw new Error(j.error);
+      renderNeuron(j,`api.taoswap.org metagraph SN${netuid} via local server proxy (live)`);}
+    catch(e){renderNeuron(lookupNeuron(DEMO_METAGRAPH,q),'DEMO synthetic data (live fetch failed)',
+      `Live metagraph unreachable (${e.message}). Falling back to labelled demo data:`);}}
+}
+$('nLive').onclick=neuronLive;
+$('nQuery').onkeydown=e=>{if(e.key==='Enter')neuronLive()};
+$('nDemo').onclick=()=>renderNeuron(lookupNeuron(DEMO_METAGRAPH,$('nQuery').value.trim()||'3'),'DEMO synthetic data');
+$('nPasteBtn').onclick=()=>{try{renderNeuron(lookupNeuron(JSON.parse($('nPaste').value),$('nQuery').value.trim()||'3'),'pasted JSON (offline)')}
+  catch(e){$('nResult').innerHTML=`<p>Could not parse that JSON: ${esc(e.message)}</p>`}};
+
+// Deep links for judges/agents: ?netuid=64&neuron=3&ask=What+is+vtrust%3F
+const params=new URLSearchParams(location.search);
+if(params.get('netuid'))$('q').value=params.get('netuid');
+load().then(()=>{
+  if(params.get('neuron')){$('nNetuid').value=params.get('netuid')||'64';$('nQuery').value=params.get('neuron');
+    params.get('demo')?$('nDemo').click():neuronLive();}
+  if(params.get('ask')){$('ask').value=params.get('ask');ask();}
+});
+</script></body></html>
